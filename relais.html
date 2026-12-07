@@ -32,6 +32,9 @@ p{color:#92A6B8}
    - trois opérations seulement, en lecture : « chercher » (liste de fichiers), « lire » (contenu d'un fichier) et,
      depuis le 07/12/2026, « filiation » (filiation cadastrale demandée à HISTO, /api/filiation, pour VITIS) ;
    - le jeton n'est JAMAIS transmis à l'outil appelant.
+   Depuis le 07/12/2026 (envoi 77 de VITIS) : l'accord donné dans la petite fenêtre est remis au relais en cadre invisible
+   de la même page (même adresse que ce relais, jamais à l'outil appelant), pour que l'outil n'ait pas à le redemander
+   tant que la page reste ouverte ; et la petite fenêtre tente d'ouvrir l'écran Google d'elle-même avant de montrer le bouton.
    Deux façons d'être ouvert : dans un cadre invisible (demande silencieuse), ou dans une petite
    fenêtre (?fenetre=1) quand l'accord Google manque : un clic sur le bouton ouvre l'écran Google. */
 (function () {
@@ -128,7 +131,17 @@ p{color:#92A6B8}
     return Promise.reject(new Error('opération refusée'));
   }
 
+  /* remise du jeton de la petite fenêtre au relais en cadre : uniquement entre deux pages de CETTE adresse */
+  function remettreAuCadre() {
+    if (!enFenetre || !jeton || !window.opener) return;
+    try { for (var i = 0; i < window.opener.length; i++) window.opener[i].postMessage({ fidalRelais: 'jeton', jeton: jeton, expireA: expireA }, location.origin); } catch (e) {}
+  }
   window.addEventListener('message', function (ev) {
+    if (ev.origin === location.origin) {
+      var j = ev.data;
+      if (!enFenetre && j && j.fidalRelais === 'jeton' && typeof j.jeton === 'string' && j.jeton.length > 20 && Number(j.expireA) > Date.now()) { jeton = j.jeton; expireA = Number(j.expireA); }
+      return;
+    }
     if (ORIGINES.indexOf(ev.origin) < 0) return;
     var m = ev.data;
     if (!m || m.fidalRelais !== 'appel') return;
@@ -143,15 +156,16 @@ p{color:#92A6B8}
   if (!appelant) return;
   if (enFenetre) {
     $('texte').textContent = 'Un outil du cabinet demande l’accès en lecture seule au Drive. Cliquez sur le bouton, puis choisissez votre compte du cabinet.';
-    $('autoriser').classList.remove('cache');
-    $('autoriser').addEventListener('click', function () {
+    var lancer = function (auto) {
       $('autoriser').disabled = true;
       $('texte').textContent = 'Écran Google ouvert…';
       demander(true).then(function (j) {
-        if (j) { $('texte').textContent = 'Accord donné. Cette fenêtre se fermera d’elle-même.'; $('autoriser').classList.add('cache'); envoyer({ fidalRelais: 'pret', accord: true }); }
-        else { $('texte').textContent = 'L’accord n’a pas été donné. Vous pouvez réessayer.'; $('autoriser').disabled = false; }
+        if (j) { $('texte').textContent = 'Accord donné. Cette fenêtre se fermera d’elle-même.'; $('autoriser').classList.add('cache'); remettreAuCadre(); envoyer({ fidalRelais: 'pret', accord: true }); }
+        else { $('texte').textContent = auto ? 'Cliquez sur le bouton, puis choisissez votre compte du cabinet.' : 'L’accord n’a pas été donné. Vous pouvez réessayer.'; $('autoriser').classList.remove('cache'); $('autoriser').disabled = false; }
       });
-    });
+    };
+    $('autoriser').addEventListener('click', function () { lancer(false); });
+    lancer(true);   /* tentative d'office ; si le navigateur bloque l'écran Google, le bouton apparaît */
   } else {
     envoyer({ fidalRelais: 'pret' });
   }

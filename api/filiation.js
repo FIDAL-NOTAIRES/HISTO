@@ -30,7 +30,7 @@
 //   POST /api/filiation
 //     En-tête  Authorization: Bearer <jeton Google du collaborateur>
 //              (celui de la connexion du matin, FidalAcces.jeton())
-//     Corps    { "appelant": "fusion" | "marteau",
+//     Corps    { "appelant": "fusion" | "marteau" | "vitis",
 //                "references": [ { "dep": "59", "com": "163", "prefixe": "000",
 //                                  "section": "AH", "numero": "646",
 //                                  "groupe": "12", "identifiant": "…" } ] }
@@ -41,8 +41,8 @@
 //
 // Variables d'environnement (facultatives) :
 //   HISTO_ORIGINES   origines autorisées, séparées par des virgules
-//                    (par défaut : HISTO, FUSION et MARTEAU ; si renseignée,
-//                    elle REMPLACE la liste par défaut — y remettre les trois)
+//                    (par défaut : HISTO, FUSION, MARTEAU et VITIS ; si renseignée,
+//                    elle REMPLACE la liste par défaut — y remettre les quatre)
 // ============================================================
 
 const VERSION_CONTRAT = "1.2";
@@ -57,6 +57,7 @@ const ORIGINES_PAR_DEFAUT = [
   "https://histo-sand.vercel.app",
   "https://fusion-three-kappa.vercel.app",
   "https://marteau-rho.vercel.app",
+  "https://vitis-pi.vercel.app",          // 05/12/2026 — VITIS, branché comme MARTEAU
 ];
 
 const LIBELLES_DOCUMENT = {

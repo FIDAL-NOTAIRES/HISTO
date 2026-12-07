@@ -29,16 +29,18 @@ p{color:#92A6B8}
    demande le jeton Drive et fait la lecture à leur place.
    Règles :
    - seules les adresses de ORIGINES peuvent l'appeler (à compléter ICI ET dans l'autre dépôt) ;
-   - deux opérations seulement, en lecture : « chercher » (liste de fichiers) et « lire » (contenu d'un fichier) ;
+   - trois opérations seulement, en lecture : « chercher » (liste de fichiers), « lire » (contenu d'un fichier) et,
+     depuis le 07/12/2026, « filiation » (filiation cadastrale demandée à HISTO, /api/filiation, pour VITIS) ;
    - le jeton n'est JAMAIS transmis à l'outil appelant.
    Deux façons d'être ouvert : dans un cadre invisible (demande silencieuse), ou dans une petite
    fenêtre (?fenetre=1) quand l'accord Google manque : un clic sur le bouton ouvre l'écran Google. */
 (function () {
   'use strict';
-  var ORIGINES = ['https://suivi-pi-orcin.vercel.app', 'https://assistant-ebon-phi.vercel.app', 'https://lexio-topaz.vercel.app'];
+  var ORIGINES = ['https://suivi-pi-orcin.vercel.app', 'https://assistant-ebon-phi.vercel.app', 'https://lexio-topaz.vercel.app', 'https://vitis-pi.vercel.app'];
   var CLIENT_ID = '82507767087-kr2q7r67r2m4llj6ftldgr4rc2n24gbu.apps.googleusercontent.com';
   var SCOPE = 'https://www.googleapis.com/auth/drive.readonly';
   var DRIVE = 'https://www.googleapis.com/drive/v3/';
+  var FILIATION = 'https://histo-sand.vercel.app/api/filiation';
   var enFenetre = /[?&]fenetre=1/.test(location.search);
   var appelant = enFenetre ? window.opener : (window.parent !== window ? window.parent : null);
   var jeton = null, expireA = 0, enAttente = null;
@@ -107,6 +109,21 @@ p{color:#92A6B8}
     if (m.op === 'lire') {
       if (!/^[A-Za-z0-9_-]{10,200}$/.test(String(m.id || ''))) return Promise.reject(new Error('identifiant de fichier invalide'));
       return lireDrive('files/' + m.id + '?alt=media', true);
+    }
+    if (m.op === 'filiation') {
+      /* 07/12/2026 : HISTO lit ses fichiers du Drive avec le jeton du relais ; l'outil appelant ne reçoit que la réponse */
+      if (!Array.isArray(m.references) || !m.references.length || m.references.length > 300) return Promise.reject(new Error('références invalides'));
+      return jetonValide().then(function (j) {
+        if (!j) { var e = new Error('accord Google manquant'); e.accord = true; throw e; }
+        return fetch(FILIATION, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + j },
+          body: JSON.stringify({ appelant: String(m.appelant || '').slice(0, 20), references: m.references }) }).then(function (rep) {
+          return rep.json().catch(function () { return {}; }).then(function (d) {
+            if (rep.status === 401) { jeton = null; var e = new Error('accord Google expiré'); e.accord = true; throw e; }
+            if (!rep.ok) throw new Error((d.erreur && d.erreur.message) || ('HISTO ' + rep.status));
+            return d;
+          });
+        });
+      });
     }
     return Promise.reject(new Error('opération refusée'));
   }

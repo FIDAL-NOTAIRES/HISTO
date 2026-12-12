@@ -381,6 +381,39 @@ document.querySelectorAll(".onglets [role=tab]").forEach(b => b.addEventListener
 
 /* ---------- état de la base ---------- */
 /* ---------- accès Drive (autorisation du matin, bibliothèque commune de CONNEXION) ---------- */
+/* ---------- 12/12/2026 — LECTURE PAR LE SERVEUR (arbitrage de JFD : « HISTO par le serveur ») ----------
+   Ouvert depuis le lanceur FIDAL Apps ou FIDAL Test, HISTO reçoit la connexion CARNET de la personne dans l'adresse
+   (#acces=…) et la garde sur le poste. Tant qu'elle est valable, les fichiers du Drive sont demandés au serveur de HISTO
+   (/api/drive), qui vérifie la personne auprès de CARNET et lit le Drive avec le compte de service : plus besoin de
+   connexion Google. Sans connexion CARNET, ou si le serveur n'est pas encore configuré, la page lit le Drive comme avant
+   avec le jeton Google de la connexion du matin. */
+const CLE_CARNET = "histo.acces";
+(function prendreConnexion(){
+  const m = /[#&]acces=([^&]+)/.exec(location.hash || "");
+  if (!m) return;
+  let j = null; try { j = decodeURIComponent(m[1]); } catch (e) {}
+  try { history.replaceState(null, "", location.pathname + location.search); } catch (e) {}   // le jeton ne reste pas dans l'adresse
+  if (j && /^p\.\d+\.\d+\.[A-Za-z0-9_-]+$/.test(j)) { try { localStorage.setItem(CLE_CARNET, j); } catch (e) {} }
+})();
+function jetonCarnet() {
+  let j = ""; try { j = localStorage.getItem(CLE_CARNET) || ""; } catch (e) {}
+  const m = /^p\.(\d+)\.(\d+)\.[A-Za-z0-9_-]+$/.exec(j);
+  if (!m || Number(m[2]) < Date.now()) return "";
+  return j;
+}
+let serveurIndisponible = false;           // serveur pas encore configuré (compte de service) : on revient au Drive direct
+async function lireParServeur(params) {     // Response, ou null s'il faut passer par le Drive direct
+  const j = jetonCarnet();
+  if (!j || serveurIndisponible) return null;
+  let r;
+  try { r = await fetch("/api/drive?" + new URLSearchParams(params), { headers: { "X-Carnet-Jeton": j } }); }
+  catch (e) { return null; }
+  if (r.ok || r.status === 404) return r;
+  const d = await r.clone().json().catch(() => ({}));
+  if (r.status === 503 && d.code === "compte-service") { serveurIndisponible = true; return null; }
+  if (r.status === 401) { try { localStorage.removeItem(CLE_CARNET); } catch (e) {} return null; }
+  throw new Error("Serveur HISTO : " + (d.erreur || ("erreur " + r.status)));
+}
 async function jeton() {
   if (!window.FidalAcces) throw new Error("bibliothèque d'accès indisponible");
   const j = await FidalAcces.jeton();
@@ -428,6 +461,9 @@ async function chercherIdDrive(nom, t) {
   return liste.files?.[0]?.id || null;
 }
 async function telechargerDrive(nom, sit) {        // l'objet JSON, ou null si absent
+  const rs = await lireParServeur({ nom });          // 12/12/2026 : par le serveur si la personne est connectée par CARNET
+  if (rs) { if (rs.status === 404) return null; modeLecture = "serveur"; return rs.json(); }
+  modeLecture = "drive";
   const t = await jeton();
   // Identifiant déjà connu POUR LA MÊME SITUATION : on saute la recherche par nom (la plus
   // lente : elle balaie aussi les Drive partagés). Lié à la situation parce qu'un
@@ -456,7 +492,7 @@ function lireFichierDrive(nom, sit = null) {
   return cacheFichiers.get(nom);
 }
 // Fichier de commune : mémorisé dans le navigateur pour la situation trimestrielle en cours
-let situationPromesse = null;
+let situationPromesse = null, modeLecture = null;
 const situationCourante = () => situationPromesse || (situationPromesse = lireFichierDrive(`${PREFIXE_FICHIER}situation.json`).then(x => x?.situation || null).catch(() => null));
 async function lireFichierCommune(nom) {
   const sit = await situationCourante();
@@ -471,10 +507,10 @@ async function lireFichierCommune(nom) {
 lireFichierDrive(`${PREFIXE_FICHIER}situation.json`)
   .then(sit => { situationPromesse = Promise.resolve(sit?.situation || null);
     document.getElementById("etatbase").textContent = sit
-      ? `Données DGFiP : situation ${sit.situation}, ${Number(sit.communes).toLocaleString("fr-FR")} communes`
+      ? `Données DGFiP : situation ${sit.situation}, ${Number(sit.communes).toLocaleString("fr-FR")} communes${modeLecture === "serveur" ? " — lues par le serveur" : ""}`
       : "Données : aucune situation chargée sur le Drive";
   })
-  .catch(e => { document.getElementById("etatbase").textContent = /Drive :/.test(e.message) ? `Données : ${e.message}` : "Données : Drive non connecté — ouvrez MORNING"; });
+  .catch(e => { document.getElementById("etatbase").textContent = /Drive :/.test(e.message) ? `Données : ${e.message}` : "Données : Drive non connecté — ouvrez HISTO depuis FIDAL Apps (connexion CARNET) ou passez par MORNING"; });
 
 /* ---------- suggestions de communes (fichier des communes) ----------
    Réécrit le 05/10/2026 (JFD : « ça ne déroule pas assez vite, j'arrive à
@@ -2236,10 +2272,13 @@ let segoePdfPret = null;
 async function segoePdf(pdfMake) {
   if (pdfMake.fonts?.SegoeUI) return true;
   if (!segoePdfPret) segoePdfPret = (async () => {
-    const j = await FidalAcces.jeton(); if (!j) throw new Error("pas de jeton Drive");
+    const parServeur = !!jetonCarnet() && !serveurIndisponible;   // 12/12/2026
+    const j = parServeur ? null : await FidalAcces.jeton(); if (!parServeur && !j) throw new Error("pas de jeton Drive");
     const def = {};
     await Promise.all(Object.entries(POLICES_SEGOE).map(async ([style, [nom, id]]) => {
-      const rep = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: "Bearer " + j } });
+      const rep = parServeur ? await lireParServeur({ police: style })
+        : await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: "Bearer " + j } });
+      if (!rep) throw new Error(nom + " : lecture par le serveur indisponible");
       if (!rep.ok) throw new Error(nom + " : " + rep.status);
       const octets = new Uint8Array(await rep.arrayBuffer()); let bin = "";
       for (let i = 0; i < octets.length; i += 0x8000) bin += String.fromCharCode.apply(null, octets.subarray(i, i + 0x8000));

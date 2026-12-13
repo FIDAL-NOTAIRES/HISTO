@@ -47,6 +47,12 @@ textarea{min-height:80px;resize:vertical}
 .ligne{display:grid;gap:14px;margin-bottom:14px}
 @media(min-width:640px){.ligne.deux{grid-template-columns:1fr 1fr}.ligne.trois{grid-template-columns:1fr 1fr 1fr}}
 .suggest{position:relative}
+.avec-micro{position:relative}
+.avec-micro input{padding-right:48px}
+.mic-btn{position:absolute;top:50%;right:5px;transform:translateY(-50%);width:36px;height:36px;border:0;border-radius:8px;background:#EAFAFB;color:var(--canard);cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;z-index:2}
+.mic-btn svg{width:18px;height:18px}
+.mic-btn.ecoute{background:#fde2e2;color:#c0392b;animation:micpouls 1s infinite}
+@keyframes micpouls{0%,100%{opacity:1}50%{opacity:.5}}
 .suggest ul{position:absolute;left:0;right:0;top:100%;z-index:5;background:#fff;border:1px solid var(--trait);border-top:0;list-style:none;max-height:220px;overflow:auto;display:none}
 .suggest ul li{padding:8px 12px;cursor:pointer}
 .suggest ul li:hover,.suggest ul li[aria-selected="true"]{background:var(--gris)}
@@ -247,8 +253,13 @@ body.detail-ouvert main{max-width:1320px}
     <div class="ligne">
       <div class="suggest">
         <label for="adresse">Adresse du bien</label>
-        <input type="text" id="adresse" placeholder="12 rue de la Gare, Croix" autocomplete="off">
+        <!-- 13/12/2026 (JFD) : micro dans le champ, comme dans PAINT — on dicte la ville et l'adresse -->
+        <div class="avec-micro">
+          <input type="text" id="adresse" placeholder="12 rue de la Gare, Croix" autocomplete="off">
+          <button type="button" class="mic-btn" id="mic-adresse" title="Dicter la ville et l'adresse" aria-label="Dicter la ville et l'adresse"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg></button>
+        </div>
         <ul id="sugg-adresse" role="listbox"></ul>
+        <p class="aide" id="mic-etat" aria-live="polite"></p>
       </div>
     </div>
     <p class="aide">Les parcelles trouvées à cette adresse s'affichent d'abord ; vous choisissez celles à traiter.</p>
@@ -694,6 +705,34 @@ document.getElementById("btn-reference").addEventListener("click", () => {
       if (!refs.length) return montrerErreur("Aucune parcelle trouvée à cette adresse. Essayez l'onglet Référence cadastrale.");
       montrerValidation(refs);   // décision : on affiche d'abord, le collaborateur choisit
     } catch (e) { montrerErreur("La recherche d'adresse a échoué : " + e.message); }
+  });
+})();
+
+/* ---------- dictée de l'adresse (13/12/2026, JFD : « un micro comme dans PAINT ») ----------
+   Reconnaissance vocale du navigateur, en français. Ce qui est entendu s'écrit dans le champ ;
+   à la fin, la recherche d'adresse se lance comme si on l'avait tapé. Sans reconnaissance vocale
+   dans le navigateur, le bouton n'est pas affiché. */
+(function dicteeAdresse() {
+  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+  const btn = document.getElementById("mic-adresse"), input = document.getElementById("adresse"), etatMic = document.getElementById("mic-etat");
+  if (!SR) { btn.style.display = "none"; return; }
+  let ecoute = false;
+  const dire = (t, cls) => { etatMic.textContent = t; etatMic.className = "aide" + (cls ? " " + cls : ""); };
+  const reco = new SR();
+  reco.lang = "fr-FR"; reco.interimResults = true; reco.maxAlternatives = 1; reco.continuous = false;
+  reco.onresult = e => { let t = ""; for (let i = 0; i < e.results.length; i++) t += e.results[i][0].transcript; input.value = t; };
+  reco.onend = () => {
+    ecoute = false; btn.classList.remove("ecoute");
+    if (input.value.trim()) { dire("Choisissez l'adresse dans la liste, ou cherchez les parcelles."); input.dispatchEvent(new Event("input", { bubbles: true })); input.focus(); }
+    else if (!etatMic.classList.contains("ko")) dire("Rien entendu : réessayez.", "ko");
+  };
+  reco.onerror = ev => { ecoute = false; btn.classList.remove("ecoute");
+    dire("Dictée : " + (ev.error === "not-allowed" ? "accès au micro refusé" : ev.error === "no-speech" ? "rien entendu" : ev.error), "ko"); };
+  btn.addEventListener("click", () => {
+    if (ecoute) { try { reco.stop(); } catch (e) {} return; }
+    input.value = ""; input.dispatchEvent(new Event("input", { bubbles: true }));
+    dire("Dictez la ville et l'adresse… (touchez le micro pour arrêter)");
+    try { reco.start(); ecoute = true; btn.classList.add("ecoute"); } catch (e) { ecoute = false; dire("La dictée n'a pas pu démarrer.", "ko"); }
   });
 })();
 

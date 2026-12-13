@@ -71,6 +71,11 @@ textarea{min-height:80px;resize:vertical}
 .actions{display:flex;gap:10px;flex-wrap:wrap;margin-top:16px;align-items:center}
 
 /* ---------- validation des références ---------- */
+/* 13/12/2026 (JFD) : au lancement de la filiation, la saisie et les « Références à traiter » se replient ensemble, pour lire le résultat */
+main.replie .onglets,main.replie .panneau,main.replie #validation{display:none !important}
+#saisie-repliee{display:flex;flex-wrap:wrap;align-items:center;gap:10px 14px;background:var(--papier);border:1px solid var(--trait);border-radius:6px;padding:12px 16px;margin-bottom:6px}
+#saisie-repliee[hidden]{display:none}
+#saisie-resume{flex:1 1 220px;font-size:.95rem;overflow-wrap:anywhere}
 #validation{display:none;margin-top:22px;background:var(--papier);border:1px solid var(--trait);border-radius:6px;padding:22px}
 #validation h2{font-size:1.25rem;margin-bottom:6px}
 table.refs{width:100%;border-collapse:collapse;margin-top:12px}
@@ -228,6 +233,7 @@ body.detail-ouvert main{max-width:1320px}
 </header>
 
 <main>
+  <div id="saisie-repliee" hidden><span id="saisie-resume"></span><button class="bouton secondaire" id="btn-deplier" type="button">Modifier la recherche</button></div>
   <!-- ======== Trois onglets ======== -->
   <div class="onglets" role="tablist">
     <!-- 05/10/2026 (JFD) : la recherche historique part d'abord de la parcelle → onglet par défaut -->
@@ -780,6 +786,20 @@ function cacherValidation() { document.getElementById("validation").style.displa
 document.getElementById("btn-annuler").addEventListener("click", cacherValidation);
 
 /* ---------- lancement ---------- */
+/* 13/12/2026 (JFD) : saisie et « Références à traiter » repliées ensemble au lancement ; une ligne de rappel permet de les rouvrir */
+function replierSaisie(n) {
+  const retenues = etat.refs.filter(r => r.retenue);
+  const communes = [...new Set(retenues.map(r => r.communeNom || (etat.communeRef && etat.communeRef.nom) || "").filter(Boolean))];
+  const liste = retenues.slice(0, 6).map(r => `${r.section || ""} ${r.numero || ""}`.trim()).join(", ") + (retenues.length > 6 ? "…" : "");
+  document.getElementById("saisie-resume").textContent = `${n} référence${n > 1 ? "s" : ""} traitée${n > 1 ? "s" : ""}` + (communes.length ? " — " + communes.slice(0, 3).join(", ") : "") + (liste ? " : " + liste : "");
+  document.getElementById("saisie-repliee").hidden = false;
+  document.querySelector("main").classList.add("replie");
+}
+function deplierSaisie() {
+  document.querySelector("main").classList.remove("replie");
+  document.getElementById("saisie-repliee").hidden = true;
+}
+document.getElementById("btn-deplier").addEventListener("click", () => { deplierSaisie(); window.scrollTo({ top: 0, behavior: "smooth" }); });
 document.getElementById("btn-lancer").addEventListener("click", async () => {
   const refs = etat.refs.filter(r => r.retenue).map(({ dep, com, prefixe, section, numero }) => ({ dep, com, prefixe, section, numero }));
   const attente = document.getElementById("attente");
@@ -789,8 +809,9 @@ document.getElementById("btn-lancer").addEventListener("click", async () => {
     const j = { genere_le: new Date().toISOString(), nb_references: resultats.length, resultats };
     etat.resultats = j;
     retenirCommuneDuLot();
+    replierSaisie(refs.length);
     afficherResultats(j);
-  } catch (e) { montrerErreur("Impossible d'établir la filiation : " + e.message); }
+  } catch (e) { deplierSaisie(); montrerErreur("Impossible d'établir la filiation : " + e.message); }
   finally { attente.style.display = "none"; }
 });
 
@@ -860,6 +881,7 @@ function retenirCommuneDuLot() {
   aide.textContent = `✓ ${r.communeNom} (${r.dep}) — INSEE ${insee}`; aide.className = "aide ok";
 }
 document.getElementById("btn-enchainer").addEventListener("click", () => {
+  deplierSaisie();
   document.querySelector('.onglets [data-onglet="reference"]').click();
   const refs = document.getElementById("refs");
   refs.value = ""; majBoutons();

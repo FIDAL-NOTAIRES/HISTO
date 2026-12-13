@@ -2642,6 +2642,29 @@ ${lignes.map((l, i) => `<tr${i % 2 ? ' style="background:#F4F5F7"' : ""}><td sty
 <p>Une fois que cela est effectué, merci de confirmer en cliquant sur <a href="${echapperHtml(lienRetour)}" style="color:#33838B;text-decoration:underline">ce lien</a>.</p>
 <p>Bonne journée</p>
 </body></html>`;
+  /* 13/12/2026 (JFD : « depuis le téléphone l'envoi de mail ne marche pas, ça ne génère qu'un
+     fichier en pièce jointe d'un mail à saisir ») : sur téléphone ou tablette, le .eml n'est pas
+     ouvert comme brouillon, il est proposé en pièce jointe. On ouvre donc directement la
+     messagerie par un lien « mailto » : destinataire, objet et corps déjà remplis. Un tel lien ne
+     porte que du texte : le tableau devient une ligne par parcelle, et le lien de confirmation
+     devient une consigne (adresse et objet du mail de retour). Sur ordinateur, rien ne change. */
+  const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
+    || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
+  if (mobile) {
+    const corps = [
+      "Bonjour,",
+      "",
+      "Merci de lever un état hypothécaire dans le cadre du dossier visé en objet, sur les parcelles dont les références suivent :",
+      "",
+      ...lignes.map(l => `- ${l.commune}${l.cp ? " (" + l.cp + ")" : ""} — préfixe ${l.prefixe} — section ${l.section} — n° ${l.numero}`),
+      "",
+      `Une fois que cela est effectué, merci de le confirmer par un mail à ${MAIL_EHF_CONFIRMATION}, objet : « ${objetRetour} ».`,
+      "",
+      "Bonne journée",
+    ].join("\r\n");
+    window.location.href = `mailto:${MAIL_EHF_DESTINATAIRE}?subject=${encodeURIComponent(objet)}&body=${encodeURIComponent(corps)}`;
+    return;
+  }
   const eml = [
     `To: ${MAIL_EHF_DESTINATAIRE}`,
     `Subject: ${enteteUtf8(objet)}`,

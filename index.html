@@ -42,7 +42,7 @@ main{max-width:980px;margin:0 auto;padding:24px 18px 60px}
 .panneau{display:none;background:var(--papier);border:1px solid var(--trait);border-radius:6px;padding:22px}
 .panneau.actif{display:block}
 label{display:block;font-size:.92rem;color:var(--nuit);margin-bottom:6px}
-input[type=text],textarea{width:100%;padding:10px 12px;border:1px solid var(--trait);border-radius:4px;background:#fff}
+input[type=text],textarea,select.champ{width:100%;padding:10px 12px;border:1px solid var(--trait);border-radius:4px;background:#fff;font:inherit}
 textarea{min-height:80px;resize:vertical}
 .ligne{display:grid;gap:14px;margin-bottom:14px}
 @media(min-width:640px){.ligne.deux{grid-template-columns:1fr 1fr}.ligne.trois{grid-template-columns:1fr 1fr 1fr}}
@@ -329,7 +329,7 @@ body.detail-ouvert main{max-width:1320px}
     <div class="ligne trois" style="margin-bottom:10px">
       <div><label for="dossier">Référence du dossier</label><input type="text" id="dossier" placeholder="2026-0412"></div>
       <div><label for="client">Client</label><input type="text" id="client" placeholder="SA LOGIS MÉTROPOLE"></div>
-      <div><label for="collab">Collaborateur (version de travail)</label><input type="text" id="collab" placeholder="Prénom Nom"></div>
+      <div><label for="collab">Collaborateur (version de travail)</label><input type="text" id="collab" placeholder="Prénom Nom"><div class="aide" id="collab-aide" style="display:none"></div></div>
     </div>
     <div class="boutons-sortie">
       <button class="bouton" id="btn-word-travail">Document de travail (Word)</button>
@@ -418,6 +418,59 @@ function jetonCarnet() {
   if (!m || Number(m[2]) < Date.now()) return "";
   return j;
 }
+/* 13/12/2026 (demande de JFD) — COLLABORATEUR choisi dans une LISTE DÉROULANTE tirée de CARNET (comme FUSION).
+   La liste est lue par le serveur de HISTO (/api/carnet), avec la connexion CARNET du poste ou, à défaut, le jeton Google.
+   Tant que la liste n'est pas lue (CARNET non branché, pas de connexion), le champ reste en saisie libre. */
+const CLE_COLLAB = "histo.collab";
+let collabsEtat = "non";   // non | en-cours | charge | echec
+async function chargerCollabs() {
+  if (collabsEtat === "en-cours" || collabsEtat === "charge") return;
+  collabsEtat = "en-cours";
+  const aide = document.getElementById("collab-aide");
+  try {
+    const h = {}; const jc = jetonCarnet();
+    if (jc) h["X-Carnet-Jeton"] = jc;
+    else { try { h.Authorization = "Bearer " + await jeton(); } catch (e) {} }
+    const r = await fetch("/api/carnet", { headers: h });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(d.erreur || ("erreur " + r.status));
+    const liste = (d.personnes || []).filter(p => p.nom || p.prenom);
+    if (!liste.length) throw new Error("annuaire vide");
+    poserListeCollabs(liste);
+    collabsEtat = "charge";
+    if (aide) aide.style.display = "none";
+  } catch (e) {
+    collabsEtat = "echec";
+    if (aide) { aide.textContent = "Liste CARNET indisponible (" + (e.message || "erreur") + ") : saisie libre."; aide.style.display = ""; }
+  }
+}
+function poserListeCollabs(liste) {
+  const ancien = document.getElementById("collab"); if (!ancien) return;
+  const deja = ancien.value.trim();
+  let garde = ""; try { garde = localStorage.getItem(CLE_COLLAB) || ""; } catch (e) {}
+  const libelle = p => [p.prenom, p.nom].filter(Boolean).join(" ");
+  const tri = (a, b) => (a.nom + " " + a.prenom).localeCompare(b.nom + " " + b.prenom, "fr");
+  const sel = document.createElement("select");
+  sel.id = "collab"; sel.className = "champ";
+  const opt = (v, t) => { const o = document.createElement("option"); o.value = v; o.textContent = t; return o; };
+  sel.appendChild(opt("", "— choisir —"));
+  [["collaborateur", "Collaborateurs"], ["associe", "Associés"]].forEach(([cat, titre]) => {
+    const gens = liste.filter(p => p.categorie === cat).sort(tri);
+    if (!gens.length) return;
+    const g = document.createElement("optgroup"); g.label = titre;
+    gens.forEach(p => g.appendChild(opt(libelle(p), libelle(p) + (p.initiales ? " (" + p.initiales + ")" : ""))));
+    sel.appendChild(g);
+  });
+  const voulu = deja || garde;
+  if (voulu) {
+    if (![...sel.options].some(o => o.value === voulu)) sel.appendChild(opt(voulu, voulu));   // valeur saisie avant, gardée
+    sel.value = voulu;
+  }
+  sel.addEventListener("change", () => { try { localStorage.setItem(CLE_COLLAB, sel.value); } catch (e) {} });
+  ancien.replaceWith(sel);
+}
+document.addEventListener("focusin", e => { if (e.target && e.target.id === "collab" && collabsEtat === "echec") { collabsEtat = "non"; chargerCollabs(); } });
+setTimeout(chargerCollabs, 1500);
 let serveurIndisponible = false;           // serveur pas encore configuré (compte de service) : on revient au Drive direct
 async function lireParServeur(params) {     // Response, ou null s'il faut passer par le Drive direct
   const j = jetonCarnet();

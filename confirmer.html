@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>HISTO — confirmer l'état hypothécaire</title>
+<!-- 13/12/2026 (JFD : « en cliquant sur le lien, que ça prépare un mail prérédigé avec le bon destinataire »).
+     Page d'appui du lien de confirmation de la demande d'état hypothécaire : un lien « https » est cliquable
+     dans toutes les messageries, y compris dans un mail en texte simple envoyé depuis un téléphone, ce qui
+     n'est pas sûr pour un lien « mailto » long. La page ouvre aussitôt la messagerie avec un mail de retour
+     tout prêt : destinataire = l'auteur de la demande (adresse de l'étude seulement), objet portant la
+     référence du dossier, texte « Cette demande a bien été traitée et envoyée. ».
+     Paramètres : d = référence du dossier, a = adresse de retour (@fidal.notaires.fr). -->
+<style>
+:root{--nuit:#0F2238;--canard:#33838B;--gris:#F3F5F7;--trait:#D7DDE3}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Segoe UI",system-ui,sans-serif;background:var(--gris);color:#1B2A3A;min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px}
+.carte{background:#fff;border:1px solid var(--trait);border-radius:10px;padding:28px 26px;max-width:460px;width:100%;text-align:center}
+h1{font-family:Georgia,"Times New Roman",serif;font-weight:normal;color:var(--nuit);font-size:1.45rem;margin-bottom:10px}
+p{line-height:1.5;margin:10px 0}
+.dossier{font-weight:600;color:var(--nuit)}
+a.bouton{display:inline-block;margin-top:14px;background:var(--canard);color:#fff;text-decoration:none;border-radius:6px;padding:12px 22px;font-size:1rem}
+.aide{font-size:.85rem;color:#5B6B7B}
+.ko{color:#A01040}
+</style>
+</head>
+<body>
+<div class="carte">
+  <h1>Confirmer l'état hypothécaire</h1>
+  <p id="texte">Ouverture de votre messagerie…</p>
+  <a class="bouton" id="lien" href="#" hidden>Ouvrir le mail de confirmation</a>
+  <p class="aide" id="aide" hidden>Si la messagerie ne s'est pas ouverte, touchez le bouton ci-dessus, puis envoyez le mail.</p>
+</div>
+<script>
+(function () {
+  const DEFAUT = "jean-francois.dumetz@fidal.notaires.fr";
+  const p = new URLSearchParams(location.search);
+  const dossier = (p.get("d") || "").trim().slice(0, 80);
+  let a = (p.get("a") || "").trim().toLowerCase();
+  if (!/^[a-z0-9._%+-]+@fidal\.notaires\.fr$/.test(a)) a = DEFAUT;   // jamais d'adresse hors de l'étude
+  const texte = document.getElementById("texte");
+  if (!dossier) { texte.textContent = "Lien incomplet : la référence du dossier manque."; texte.className = "ko"; return; }
+  const objet = "État hypothécaire traité — Dossier " + dossier;
+  const corps = "Cette demande a bien été traitée et envoyée.";
+  const url = "mailto:" + a + "?subject=" + encodeURIComponent(objet) + "&body=" + encodeURIComponent(corps);
+  const lien = document.getElementById("lien");
+  lien.href = url; lien.hidden = false;
+  texte.innerHTML = "";
+  texte.append("Mail de retour pour le dossier ");
+  const s = document.createElement("span"); s.className = "dossier"; s.textContent = dossier; texte.append(s);
+  texte.append(", adressé à " + a + ".");
+  document.getElementById("aide").hidden = false;
+  setTimeout(() => { location.href = url; }, 300);
+})();
+</script>
+</body>
+</html>

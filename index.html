@@ -230,6 +230,31 @@ body.detail-ouvert main{max-width:1320px}
 .erreur{background:#FBE9EE;border-left:4px solid var(--carmin);padding:10px 14px;border-radius:3px;margin-top:14px}
 </style>
   <script src="https://connexion-omega.vercel.app/bandeau.js" defer></script>
+<script>
+/* 13/12/2026 (JFD) — FIDAL Test : ERREURS NOTÉES AU JOURNAL. Chaque erreur affichée par l'outil (et toute
+   erreur imprévue de la page) est signalée à FIDAL Test, qui l'inscrit dans son journal avec le testeur
+   connecté. Le message ne part que vers le lanceur (fidal-apps.vercel.app), et seulement si l'outil a été
+   ouvert par lui (cadre ou onglet à part) ; ouvert directement, l'outil ne signale rien. Le même message
+   n'est signalé qu'une fois par minute. */
+(function () {
+  var LANCEUR = "https://fidal-apps.vercel.app", vus = {};
+  window.signalerErreurTest = function (m) {
+    try {
+      m = String(m == null ? "" : m).replace(/\s+/g, " ").trim().slice(0, 300);
+      if (!m) return;
+      var t = Date.now(); if (vus[m] && vus[m] > t - 60000) return; vus[m] = t;
+      var cible = window.parent !== window ? window.parent : window.opener;
+      if (cible) cible.postMessage({ type: "fidaltest-erreur", message: m }, LANCEUR);
+    } catch (e) {}
+  };
+  window.addEventListener("error", function (e) { if (e && e.message) window.signalerErreurTest("Erreur de la page : " + e.message); });
+  window.addEventListener("unhandledrejection", function (e) {
+    var r = e && e.reason; window.signalerErreurTest("Erreur non traitée : " + ((r && r.message) || r || ""));
+  });
+  var alerteOrigine = window.alert;
+  window.alert = function (x) { window.signalerErreurTest("Alerte : " + x); return alerteOrigine.apply(window, arguments); };
+})();
+</script>
 </head>
 <body>
 <header>
@@ -329,13 +354,12 @@ body.detail-ouvert main{max-width:1320px}
     <div class="ligne trois" style="margin-bottom:10px">
       <div><label for="dossier">Référence du dossier</label><input type="text" id="dossier" placeholder="2026-0412"></div>
       <div><label for="client">Client</label><input type="text" id="client" placeholder="SA LOGIS MÉTROPOLE"></div>
-      <div><label for="collab">Collaborateur (version de travail)</label><input type="text" id="collab" placeholder="Prénom Nom"><div class="aide" id="collab-aide" style="display:none"></div></div>
+      <div><label for="collab">Collaborateur (version de travail)</label><input type="text" id="collab" placeholder="Prénom Nom"><div class="aide" id="collab-aide" style="display:none"></div><button type="button" class="bouton" id="btn-mail-collab" style="display:none;margin-top:8px;width:100%"></button></div>
     </div>
     <div class="boutons-sortie">
       <button class="bouton" id="btn-word-travail">Document de travail (Word)</button>
       <button class="bouton secondaire" id="btn-word-client">Document client (Word)</button>
       <button class="bouton secondaire" id="btn-pdf-client">Document client (PDF)</button>
-      <button class="bouton secondaire" id="btn-mail-ehf">Demande d'état hypothécaire (mail)</button>
     </div>
     <div id="paint-zone">
       <div id="paint-etat"></div>
@@ -423,6 +447,7 @@ function jetonCarnet() {
    Tant que la liste n'est pas lue (CARNET non branché, pas de connexion), le champ reste en saisie libre. */
 const CLE_COLLAB = "histo.collab";
 let collabsEtat = "non";   // non | en-cours | charge | echec
+let signataire = null;      // fiche CARNET de la personne connectée, pour la signature du mail (13/12/2026)
 async function chargerCollabs() {
   if (collabsEtat === "en-cours" || collabsEtat === "charge") return;
   collabsEtat = "en-cours";
@@ -436,8 +461,10 @@ async function chargerCollabs() {
     if (!r.ok) throw new Error(d.erreur || ("erreur " + r.status));
     const liste = (d.personnes || []).filter(p => p.nom || p.prenom);
     if (!liste.length) throw new Error("annuaire vide");
+    signataire = d.moi || null;
     poserListeCollabs(liste);
     collabsEtat = "charge";
+    majBoutonMail();
     if (aide) aide.style.display = "none";
   } catch (e) {
     collabsEtat = "echec";
@@ -458,7 +485,7 @@ function poserListeCollabs(liste) {
     const gens = liste.filter(p => p.categorie === cat).sort(tri);
     if (!gens.length) return;
     const g = document.createElement("optgroup"); g.label = titre;
-    gens.forEach(p => g.appendChild(opt(libelle(p), libelle(p) + (p.initiales ? " (" + p.initiales + ")" : ""))));
+    gens.forEach(p => { const o = opt(libelle(p), libelle(p) + (p.initiales ? " (" + p.initiales + ")" : "")); if (p.courriel) o.dataset.courriel = p.courriel; g.appendChild(o); });
     sel.appendChild(g);
   });
   const voulu = deja || garde;
@@ -2582,9 +2609,41 @@ async function genererPdfClient() {
    ne sait porter que du texte brut). La signature Outlook ne s'y ajoute pas
    d'elle-même : Insérer › Signature avant d'envoyer.
    ============================================================ */
-const MAIL_EHF_DESTINATAIRE = "emma.bruneau@fidal.notaires.fr";
+/* 13/12/2026 (JFD : « je m'étais mis en destinataire, mais c'est Emma qui apparaissait ») : le destinataire
+   n'est plus écrit en dur. La demande part vers le collaborateur choisi dans la liste CARNET (son courriel
+   vient de CARNET). Sans collaborateur choisi dans la liste, ou sans courriel connu, on bloque avec un message. */
+function destinataireEhf() {
+  const c = document.getElementById("collab");
+  if (!c || c.tagName !== "SELECT") return { erreur: "La liste des collaborateurs (CARNET) n'est pas chargée : le destinataire de la demande ne peut pas être déterminé." };
+  const o = c.options[c.selectedIndex];
+  if (!o || !o.value) return { erreur: "Choisissez le collaborateur dans la liste : la demande d'état hypothécaire lui est adressée." };
+  if (!o.dataset.courriel) return { erreur: `Aucun courriel n'est enregistré dans CARNET pour ${o.value} : complétez sa fiche CARNET.` };
+  return { courriel: o.dataset.courriel, nom: o.value };
+}
 const MAIL_EHF_CONFIRMATION = "jean-francois.dumetz@fidal.notaires.fr";   // destinataire du mail de retour
-document.getElementById("btn-mail-ehf").addEventListener("click", () => genererMailEhf());
+/* 13/12/2026 (JFD : « une fois le collaborateur choisi, il y a un flottement, on ne sait pas ce qui se passe ;
+   après la liste déroulante, un petit bouton envoyer le mail au destinataire choisi ») : le bouton du mail est
+   placé SOUS la liste, il porte le nom du destinataire, et il dit ce qu'il fait pendant la préparation. */
+document.getElementById("btn-mail-collab").addEventListener("click", async () => {
+  const b = document.getElementById("btn-mail-collab");
+  if (b.disabled) return;
+  b.disabled = true; b.textContent = "Préparation du mail…";
+  let ok = false;
+  try { ok = await genererMailEhf(); } finally {
+    b.textContent = ok ? "Mail ouvert dans votre messagerie ✓" : libelleBoutonMail();
+    setTimeout(() => { b.disabled = false; majBoutonMail(); }, ok ? 2500 : 0);
+  }
+});
+function libelleBoutonMail() {
+  const d = destinataireEhf();
+  return d.erreur ? "" : "✉ Envoyer la demande d'état hypothécaire à " + d.nom;
+}
+function majBoutonMail() {
+  const b = document.getElementById("btn-mail-collab"); if (!b || b.disabled) return;
+  const t = libelleBoutonMail();
+  b.textContent = t; b.style.display = t ? "" : "none";
+}
+document.addEventListener("change", e => { if (e.target && e.target.id === "collab") majBoutonMail(); });
 
 // La parcelle puis ses mères, grands-mères… — jamais les sœurs ni les tantes — JUSQU'À
 // FRANCHIR TRENTE ANS (consigne JFD ; corrigé le 05/10/2026, « mères absentes ») : sur chaque
@@ -2611,6 +2670,49 @@ const echapperHtml = t => String(t ?? "").replace(/&/g, "&amp;").replace(/</g, "
 const enteteUtf8 = t => "=?UTF-8?B?" + btoa(unescape(encodeURIComponent(t))) + "?=";
 const base64Utf8Lignes = t => btoa(unescape(encodeURIComponent(t))).replace(/.{1,76}/g, "$&\r\n");
 
+/* 13/12/2026 (JFD : « la signature, je te laisse la construire, en fonction de celui qui a ouvert la session ») :
+   signature de la personne connectée, construite À L'IDENTIQUE de celle de CARNET (onglet Signatures, modèle commun
+   connexion/signature) : logo FIDAL Notaires, nom en couleur, qualité, téléphone, courriel, adresse du site, logo
+   Notaires de France, mention de confidentialité. Sur téléphone (lien mailto, texte seul) : la même en lignes de texte.
+   Personne connectée inconnue de CARNET, ou « sans signature » cochée dans CARNET : pas de signature. */
+function qualiteSig(p) {
+  if (p.categorie === "associe") return "Notaire Associé";
+  if (p.fonction === "Notaire salarié") return "Notaire";
+  return p.fonction && p.fonction !== "Autre" ? p.fonction : "";
+}
+function telSig(p) {
+  const brut = String(p.telephone || (p.site ? p.site.telephone : "") || "");
+  let n = brut.replace(/\D/g, "");
+  if (n.startsWith("33") && n.length === 11) n = "0" + n.slice(2);
+  return n.length === 10 ? n.replace(/(\d{2})(?=\d)/g, "$1 ") : brut;
+}
+const casseTitreSig = t => String(t || "").toLowerCase().replace(/(^|[\s\-'’])([a-zà-ÿ])/g, (m, a, b) => a + b.toUpperCase());
+function adresseSig(p) { return p.site && p.site.adresse ? p.site.adresse + " – " + [p.site.code_postal, casseTitreSig(p.site.nom)].filter(Boolean).join(" ") : ""; }
+const CONFIDENTIEL_SIG = "Cet e-mail et ses pièces jointes contiennent des informations confidentielles protégées par le secret professionnel. S'il ne vous est pas destiné, nous vous remercions de le détruire immédiatement, sans le copier ni révéler ou transmettre son contenu à quiconque.";
+function signatureHtmlEhf(p) {
+  if (!p) return "";
+  const h = echapperHtml, seg = "font-family:'Segoe UI',sans-serif;color:#0F2238";
+  const nom = [p.prenom, p.nom].filter(Boolean).join(" "), q = qualiteSig(p), tel = telSig(p), adr = adresseSig(p);
+  const couleur = /^#[0-9A-Fa-f]{6}$/.test(p.couleur || "") ? p.couleur : "#0F2238";
+  const lig = (c, taille) => c ? `<p style="margin:0 0 0 15px;font-size:${taille};line-height:115%;${seg}">${c}</p>` : "";
+  return `<p style="margin:0">&nbsp;</p><table border="0" cellspacing="0" cellpadding="0" width="715" style="width:715px;border-collapse:collapse"><tr>`
+    + `<td width="176" valign="middle" style="width:176px;border-right:1px solid #0F2238;padding:0 7px;vertical-align:middle"><p style="margin:0"><img src="https://connexion-omega.vercel.app/signature/logo-fidal-notaires.png" width="145" height="72" alt="FIDAL Notaires" style="display:block;width:145px;height:72px;border:0"></p></td>`
+    + `<td width="325" valign="middle" style="width:325px;border-right:1px solid #0F2238;padding:0 7px;vertical-align:middle"><p style="margin:0;font-size:8pt;${seg}">&nbsp;</p>`
+    + `<p style="margin:0 0 4px 15px;font-size:16pt;font-family:Georgia,serif;color:${couleur}">${h(nom)}</p>`
+    + lig(h(q), "10pt") + lig(h(p.ligne2), "10pt") + lig("&nbsp;", "9pt") + lig(h(tel), "9pt")
+    + (p.courriel ? `<p style="margin:0 0 0 15px;font-size:9pt;font-family:'Segoe UI',sans-serif"><a href="mailto:${h(p.courriel)}" style="color:#33838B;text-decoration:underline">${h(p.courriel)}</a></p>` : "")
+    + lig(h(adr).replace(" – ", " –&nbsp;"), "9pt")
+    + `<p style="margin:0;font-size:8pt;${seg}">&nbsp;</p></td>`
+    + `<td width="213" valign="middle" style="width:213px;padding:0 7px;vertical-align:middle"><p style="margin:0"><img src="https://connexion-omega.vercel.app/signature/logo-notaires-de-france.png" width="78" height="74" alt="Notaires de France" style="display:block;width:78px;height:74px;border:0"></p></td>`
+    + `</tr></table><p style="margin:0;font-size:7pt;${seg}">&nbsp;</p>`
+    + `<p style="margin:0;text-align:justify;font-size:8pt;font-family:'Segoe UI',sans-serif;color:#1A1A1A"><b>Confidentiel&nbsp;: </b>${h(CONFIDENTIEL_SIG)}</p>`;
+}
+function signatureTexteEhf(p) {
+  if (!p) return [];
+  const bloc = [[p.prenom, p.nom].filter(Boolean).join(" "), qualiteSig(p), p.ligne2, "FIDAL Notaires", telSig(p), p.courriel, adresseSig(p)].filter(Boolean);
+  return ["", "--", ...bloc, "", "Confidentiel : " + CONFIDENTIEL_SIG];
+}
+
 async function genererMailEhf() {
   cacherErreur();
   if (!etat.resultats) return montrerErreur("Établissez d'abord la filiation.");
@@ -2622,6 +2724,8 @@ async function genererMailEhf() {
   // erreurs de saisie probables, sont écartées.
   const concernees = resultatsUtiles();
   if (!concernees.length) return montrerErreur("Aucune référence du lot n'a été trouvée : vérifiez les références avant de préparer la demande.");
+  const dest = destinataireEhf();
+  if (dest.erreur) { const c = document.getElementById("collab"); if (c) c.focus(); return montrerErreur(dest.erreur); }
   const lignes = [], vues = new Set();
   for (const res of concernees) for (const p of ascendanceDirecte(res)) {
     const k = cleRef(p); if (vues.has(k)) continue; vues.add(k);
@@ -2629,7 +2733,13 @@ async function genererMailEhf() {
   }
   const objet = `Demande d'état hypothécaire — Dossier ${dossier}`;
   const objetRetour = `État hypothécaire traité — Dossier ${dossier}`;
-  const lienRetour = `mailto:${MAIL_EHF_CONFIRMATION}?subject=${encodeURIComponent(objetRetour)}&body=${encodeURIComponent("Cette demande a bien été traitée et envoyée.")}`;
+  /* 13/12/2026 (JFD : « en cliquant sur le lien, que ça prépare un mail prérédigé avec le bon destinataire » ; « reprends tout ») :
+     le mail de retour va à l'AUTEUR DE LA DEMANDE (personne connectée, courriel CARNET), à défaut à JFD. Le lien est un lien web
+     ordinaire vers confirmer.html, cliquable partout, y compris dans le mail en texte simple envoyé depuis un téléphone ;
+     cette page ouvre la messagerie avec le mail de retour tout prêt (elle n'accepte qu'une adresse de l'étude). */
+  const auteur = signataire && /^[a-z0-9._%+-]+@fidal\.notaires\.fr$/i.test(String(signataire.courriel || "").trim())
+    ? String(signataire.courriel).trim().toLowerCase() : MAIL_EHF_CONFIRMATION;
+  const lienRetour = `https://histo-sand.vercel.app/confirmer.html?d=${encodeURIComponent(dossier)}&a=${encodeURIComponent(auteur)}`;
   const th = "background:#33838B;color:#FFFFFF;font-weight:bold;padding:5px 10px;border:1px solid #657D96;text-align:center";
   const td = "padding:5px 10px;border:1px solid #657D96;text-align:center";
   const html = `<html><head><meta charset="utf-8"></head><body style="font-family:'Segoe UI',Arial,sans-serif;font-size:10pt;color:#1A1A1A">
@@ -2641,13 +2751,14 @@ ${lignes.map((l, i) => `<tr${i % 2 ? ' style="background:#F4F5F7"' : ""}><td sty
 </table>
 <p>Une fois que cela est effectué, merci de confirmer en cliquant sur <a href="${echapperHtml(lienRetour)}" style="color:#33838B;text-decoration:underline">ce lien</a>.</p>
 <p>Bonne journée</p>
+${signatureHtmlEhf(signataire)}
 </body></html>`;
   /* 13/12/2026 (JFD : « depuis le téléphone l'envoi de mail ne marche pas, ça ne génère qu'un
      fichier en pièce jointe d'un mail à saisir ») : sur téléphone ou tablette, le .eml n'est pas
      ouvert comme brouillon, il est proposé en pièce jointe. On ouvre donc directement la
      messagerie par un lien « mailto » : destinataire, objet et corps déjà remplis. Un tel lien ne
-     porte que du texte : le tableau devient une ligne par parcelle, et le lien de confirmation
-     devient une consigne (adresse et objet du mail de retour). Sur ordinateur, rien ne change. */
+     porte que du texte : le tableau devient une ligne par parcelle ; le lien de confirmation est
+     l'adresse web de confirmer.html, en clair. Sur ordinateur, rien ne change. */
   const mobile = /iPhone|iPad|iPod|Android/i.test(navigator.userAgent)
     || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
   if (mobile) {
@@ -2658,15 +2769,17 @@ ${lignes.map((l, i) => `<tr${i % 2 ? ' style="background:#F4F5F7"' : ""}><td sty
       "",
       ...lignes.map(l => `- ${l.commune}${l.cp ? " (" + l.cp + ")" : ""} — préfixe ${l.prefixe} — section ${l.section} — n° ${l.numero}`),
       "",
-      `Une fois que cela est effectué, merci de le confirmer par un mail à ${MAIL_EHF_CONFIRMATION}, objet : « ${objetRetour} ».`,
+      "Une fois que cela est effectué, merci de le confirmer en touchant ce lien :",
+      lienRetour,
       "",
       "Bonne journée",
+      ...signatureTexteEhf(signataire),
     ].join("\r\n");
-    window.location.href = `mailto:${MAIL_EHF_DESTINATAIRE}?subject=${encodeURIComponent(objet)}&body=${encodeURIComponent(corps)}`;
-    return;
+    window.location.href = `mailto:${dest.courriel}?subject=${encodeURIComponent(objet)}&body=${encodeURIComponent(corps)}`;
+    return true;
   }
   const eml = [
-    `To: ${MAIL_EHF_DESTINATAIRE}`,
+    `To: ${dest.courriel}`,
     `Subject: ${enteteUtf8(objet)}`,
     "X-Unsent: 1",
     "MIME-Version: 1.0",
@@ -2680,10 +2793,11 @@ ${lignes.map((l, i) => `<tr${i % 2 ? ' style="background:#F4F5F7"' : ""}><td sty
   a.download = `Demande EHF — Dossier ${dossier.replace(/[\\/:*?"<>|]/g, " ")}.eml`;
   document.body.appendChild(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+  return true;
 }
 
 /* ---------- erreurs ---------- */
-function montrerErreur(msg) { const e = document.getElementById("erreur"); e.textContent = msg; e.style.display = "block"; }
+function montrerErreur(msg) { const e = document.getElementById("erreur"); e.textContent = msg; e.style.display = "block"; if (window.signalerErreurTest) window.signalerErreurTest(msg); }
 function cacherErreur() { document.getElementById("erreur").style.display = "none"; }
 </script>
 <!-- 11/12/2026 (JFD : « travaille sur l'accueil pour chaque outil ») — animation d'ouverture commune, reprise d'ASSISTANT :

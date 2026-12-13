@@ -2095,11 +2095,18 @@ async function genererWord(version, seule = null) {
   const paragrapheArbre = (a, pos) => new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 },
     children: [new D.ImageRun({ data: Uint8Array.from(atob(a.png.split(",")[1]), ch => ch.charCodeAt(0)), transformation: { width: pos.largeur, height: pos.hauteur } })] });
   // plan de la parcelle, juste après son historique (JFD, 12/10/2026)
-  const planWord = (r) => {
+  // SAUTS DE PAGE (13/12/2026, JFD : Word ouvert sur iPhone, titres et phrases isolés sur des pages,
+  // légende séparée de son plan) : le plan faisait jusqu'à 700 px de haut et ne tenait jamais sur la
+  // page avec le titre de la parcelle ; Word comme Pages le rejetaient seul et défaisaient les
+  // enchaînements. Désormais : parcelle SANS MOUVEMENT (une phrase) → plan sur la MÊME PAGE, réduit
+  // pour que titre, phrase, légende et plan tiennent ensemble (un peu plus encore sous le titre de
+  // section) ; parcelle AVEC HISTORIQUE → plan et légende sur une PAGE À EUX, juste après.
+  const planWord = (r, o = {}) => {
     const pl = plans.get(cleRef(r)); if (!pl) return [];
     if (pl.sansContour) return [P(`Parcelle ${r.libelle} sans contour au plan cadastral actuel : pas de plan.`, { run: { italics: true, color: "5B6B7B" } })];
-    const f = Math.min(600 / pl.largeur, 700 / pl.hauteur);
-    return [P(`Plan cadastral de la parcelle ${r.libelle}`, { run: { italics: true, color: CANARD }, par: { keepNext: true, spacing: { before: 160, after: 60 } } }),
+    const hauteurMax = o.pageSeule ? 740 : (o.premiere ? 540 : 600);      // page utile : 826 px de haut
+    const f = Math.min(600 / pl.largeur, hauteurMax / pl.hauteur);
+    return [P(`Plan cadastral de la parcelle ${r.libelle}`, { run: { italics: true, color: CANARD }, par: { keepNext: true, pageBreakBefore: !!o.pageSeule, spacing: { before: o.pageSeule ? 0 : 160, after: 60 } } }),
       new D.Paragraph({ alignment: D.AlignmentType.CENTER, spacing: { after: 160 }, children: [new D.ImageRun({
         data: Uint8Array.from(atob(pl.png.split(",")[1]), ch => ch.charCodeAt(0)),
         transformation: { width: Math.round(pl.largeur * f), height: Math.round(pl.hauteur * f) } })] })];
@@ -2175,13 +2182,13 @@ async function genererWord(version, seule = null) {
           corps.push(travail
             ? P(`Aucun mouvement cadastral n'est enregistré pour cette parcelle depuis le début de l'informatisation du cadastre de la commune (${e0.mur.annee}, plus ancien document de la commune), il y a plus de trente ans : l'origine trentenaire est réputée atteinte.`)
             : P(PHRASE_CLIENT_SANS_VARIATION));
-          corps.push(...planWord(r));
+          corps.push(...planWord(r, { premiere: ip === 0 }));
           continue;
         }
         corps.push(travail
           ? encadre(`Aucun mouvement cadastral n'est enregistré pour cette parcelle dans les documents de filiation informatisés : parcelle d'origine, remembrement ou mouvement antérieur à l'informatisation. Un état hypothécaire complémentaire doit être levé pour établir l'origine de propriété.${e0.mur ? ` Données cadastrales informatisées à partir de ${e0.mur.annee} (plus ancien document de la commune).` : ""}`, JAUNE)
           : P("La filiation ne peut être retracée à partir des données cadastrales disponibles."));
-        corps.push(...planWord(r));
+        corps.push(...planWord(r, { premiere: ip === 0 }));
         continue;
       }
       // phrases rédigées, du présent vers le passé, marqueur des trente ans
@@ -2226,7 +2233,7 @@ async function genererWord(version, seule = null) {
         fermerSection();
         sectionsDoc.push({ paysage: true, enfants: [H(`Parcelle ${r.libelle} — arbre de filiation`, D.HeadingLevel.HEADING_2), paragrapheArbre(arbre, posArbre)] });
       }
-      corps.push(...planWord(r));
+      corps.push(...planWord(r, { pageSeule: corps.length > 0 }));      // pas de saut en tête d'une section neuve
     }
     if (corps.length) { sautFinal = new D.Paragraph({ children: [new D.PageBreak()] }); corps.push(sautFinal); }   // pas de saut juste après une page en paysage
   }

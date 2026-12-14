@@ -84,6 +84,12 @@ textarea{min-height:80px;resize:vertical}
 .aide.ok{color:#1F7A45;font-weight:600}.aide.ko{color:var(--carmin)}
 
 .depot{border:2px dashed var(--canard);border-radius:6px;padding:34px;text-align:center;color:var(--nuit);background:#F7FBFB}
+/* 14/12/2026 — photo au téléphone (document papier, plan cadastral, écran ou note) */
+.photo-ligne{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin-top:12px}
+.btn-photo{display:inline-flex;align-items:center;gap:8px;background:var(--nuit);color:#fff;border-radius:8px;padding:11px 18px;font-weight:600;cursor:pointer}
+.btn-photo input{display:none}
+.btn-photo:focus-within{outline:3px solid var(--cyan);outline-offset:2px}
+#photo-apercu{max-height:120px;max-width:180px;border:1px solid var(--trait);border-radius:6px;display:none}
 .depot.survol{background:#E7F5F6}
 .depot input{display:none}
 
@@ -352,8 +358,13 @@ body.detail-ouvert main{max-width:1320px}
   <section class="panneau" id="panneau-depot" role="tabpanel">
     <label class="depot" id="zone-depot">
       Glissez ici un PDF (titre, état hypothécaire, relevé de propriété…) ou un Excel,<br>ou cliquez pour choisir le fichier.
-      <input type="file" id="fichier" accept=".pdf,.xlsx,.xls,.csv">
+      <input type="file" id="fichier" accept=".pdf,.xlsx,.xls,.csv,.jpg,.jpeg,.png,.webp,image/*">
     </label>
+    <div class="photo-ligne">
+      <label class="btn-photo">📷 Prendre une photo<input type="file" id="photo" accept="image/*" capture="environment"></label>
+      <span class="aide" style="margin:0">Titre, relevé, plan cadastral, note manuscrite ou écran : HISTO lit les références sur la photo, vous les validez ensuite.</span>
+      <img id="photo-apercu" alt="Photo déposée">
+    </div>
     <div class="ligne" style="margin-top:14px">
       <div class="suggest">
         <label for="commune-depot">Commune (si le document ne la précise pas)</label>
@@ -894,19 +905,34 @@ document.getElementById("btn-reference").addEventListener("click", () => {
   ["dragleave", "drop"].forEach(ev => zone.addEventListener(ev, e => { e.preventDefault(); zone.classList.remove("survol"); }));
   zone.addEventListener("drop", e => { if (e.dataTransfer.files[0]) traiter(e.dataTransfer.files[0]); });
   fichier.addEventListener("change", () => { if (fichier.files[0]) traiter(fichier.files[0]); });
+  const photo = document.getElementById("photo");
+  photo.addEventListener("change", () => { if (photo.files[0]) traiter(photo.files[0]); photo.value = ""; });
 
   async function traiter(f) {
     info.textContent = `Lecture de ${f.name}…`;
     try {
       const nom = f.name.toLowerCase();
       let texte = "";
-      if (nom.endsWith(".pdf")) {
+      const estImage = /^image\//.test(f.type || "") || /\.(jpe?g|png|webp|heic|heif)$/.test(nom);
+      if (estImage) {
+        texte = await lirePhoto(f, info);
+      } else if (nom.endsWith(".pdf")) {
         pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
         const pdf = await pdfjsLib.getDocument({ data: await f.arrayBuffer() }).promise;
         for (let i = 1; i <= pdf.numPages; i++) {
           const page = await pdf.getPage(i);
           const c = await page.getTextContent();
           texte += c.items.map(it => it.str).join(" ") + "\n";
+        }
+        /* PDF scanné (sans texte) : lecture optique des 6 premières pages */
+        if (!texte.replace(/\s+/g, "").length) {
+          for (let i = 1; i <= Math.min(pdf.numPages, 6); i++) {
+            info.textContent = `PDF scanné : lecture de la page ${i} sur ${Math.min(pdf.numPages, 6)}…`;
+            const page = await pdf.getPage(i), vue = page.getViewport({ scale: 2 });
+            const cv = document.createElement("canvas"); cv.width = vue.width; cv.height = vue.height;
+            await page.render({ canvasContext: cv.getContext("2d"), viewport: vue }).promise;
+            texte += await lireImage(cv, info) + "\n";
+          }
         }
       } else {
         const wb = XLSX.read(await f.arrayBuffer(), { type: "array" });
@@ -927,14 +953,48 @@ document.getElementById("btn-reference").addEventListener("click", () => {
       if (!commune) { info.textContent = "Commune non détectée dans le document : choisissez-la ci-dessus puis redéposez le fichier."; return; }
       // dédoublonnage des références trouvées
       const vues = new Set();
-      const refs = extraireRefs(texte).filter(r => { const k = r.prefixe + r.section + r.numero; if (vues.has(k)) return false; vues.add(k); return true; });
+      let refs = extraireRefs(texte).filter(r => { const k = r.prefixe + r.section + r.numero; if (vues.has(k)) return false; vues.add(k); return true; });
+      /* plan cadastral photographié : la section est écrite une fois (« Section AB »), les numéros seuls sur les parcelles */
+      const mSection = /section\s*:?\s*([A-Z]{1,2})\b/i.exec(texte);
+      if (estImage && mSection) {
+        const sec = mSection[1].toUpperCase(), deja = new Set(refs.map(r => r.section + r.numero)), numsPris = new Set(refs.map(r => r.numero));
+        for (const n of (texte.match(/(?<![A-Za-z0-9])\d{1,4}(?![0-9])/g) || [])) {
+          const num = n.padStart(4, "0"); if (+n === 0 || deja.has(sec + num) || numsPris.has(num)) continue;
+          deja.add(sec + num); refs.push({ prefixe: "000", section: sec, numero: num });
+        }
+      }
+      if (estImage) refs = refs.filter(r => !/^(LE|LA|DE|DU|ET|EN|AU|UN|NO|N)$/.test(r.section) || r.prefixe !== "000");
       if (!refs.length) { info.textContent = "Aucune référence cadastrale reconnue dans ce document."; return; }
       const dc = depuisCode(commune.code);
       info.textContent = `${refs.length} référence(s) trouvée(s) dans ${f.name}.`;
-      montrerValidation(refs.map(r => ({ ...r, ...dc, communeNom: commune.nom, origine: nom.endsWith(".pdf") ? "PDF" : "Excel" })));
+      if (estImage) info.textContent += " Vérifiez la liste : la lecture d'une photo peut se tromper, décochez ce qui ne convient pas.";
+      montrerValidation(refs.map(r => ({ ...r, ...dc, communeNom: commune.nom, origine: estImage ? "Photo" : nom.endsWith(".pdf") ? "PDF" : "Excel" })));
     } catch (e) { info.textContent = ""; montrerErreur("Lecture du fichier impossible : " + e.message); }
   }
 })();
+
+/* ---------- 14/12/2026 — lecture optique d'une photo (JFD : « faire une photo avec le téléphone ») ----------
+   Tesseract.js (français), dans le navigateur : la photo ne quitte pas le poste. Image réduite à 2 000 px et passée en
+   niveaux de gris renforcés avant lecture. Les références trouvées passent par l'écran de validation habituel. */
+async function lirePhoto(f, info) {
+  const ap = document.getElementById("photo-apercu"), url = URL.createObjectURL(f);
+  ap.src = url; ap.style.display = "block";
+  const img = await new Promise((ok, ko) => { const i = new Image(); i.onload = () => ok(i); i.onerror = () => ko(new Error("format de photo non lu (prenez la photo en JPEG)")); i.src = url; });
+  const k = Math.min(1, 2000 / Math.max(img.naturalWidth, img.naturalHeight));
+  const cv = document.createElement("canvas"); cv.width = Math.round(img.naturalWidth * k); cv.height = Math.round(img.naturalHeight * k);
+  const cx = cv.getContext("2d"); cx.drawImage(img, 0, 0, cv.width, cv.height);
+  const d = cx.getImageData(0, 0, cv.width, cv.height), p = d.data;
+  for (let i = 0; i < p.length; i += 4) { let g = 0.299 * p[i] + 0.587 * p[i + 1] + 0.114 * p[i + 2]; g = Math.max(0, Math.min(255, (g - 128) * 1.5 + 140)); p[i] = p[i + 1] = p[i + 2] = g; }
+  cx.putImageData(d, 0, 0);
+  return lireImage(cv, info);
+}
+async function lireImage(source, info) {
+  if (!window.Tesseract) await chargerScript("https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js");
+  const r = await Tesseract.recognize(source, "fra", { logger: m => {
+    if (m.status === "recognizing text") info.textContent = `Lecture de la photo… ${Math.round((m.progress || 0) * 100)} %`;
+    else if (/load|initializ/.test(m.status || "")) info.textContent = "Préparation de la lecture (première fois : quelques secondes)…"; } });
+  return (r && r.data && r.data.text) || "";
+}
 
 /* ---------- validation commune aux trois onglets ---------- */
 function montrerValidation(refs) {

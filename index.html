@@ -1,6 +1,22 @@
 <!DOCTYPE html>
 <html lang="fr">
 <head>
+<!-- 14/12/2026 — JFD : « un bouton de retour au sommaire de l'appli test quand on est sur l'une des applis ». Ouvert depuis
+     FIDAL Test (le lanceur en mode test ajoute « depuis=fidaltest » à l'adresse, gardé pour l'onglet), l'outil affiche en haut à gauche un bouton
+     « ← FIDAL Test » : il ferme cet onglet pour revenir au sommaire ; si le navigateur refuse, il y renvoie. Ouvert autrement : rien. -->
+<script>(function(){try{
+  var op = window.opener, CLE = "retour-fidaltest";
+  if(/[?&]depuis=fidaltest\b/.test(location.search)){ try{ sessionStorage.setItem(CLE, "1"); }catch(e){} }
+  var marque = false; try{ marque = sessionStorage.getItem(CLE) === "1"; }catch(e){}
+  if(!marque && !/[?&]depuis=fidaltest\b/.test(location.search)) return;
+  var b = document.createElement("button"); b.type = "button"; b.id = "retour-fidaltest";
+  b.textContent = "\u2190 FIDAL Test"; b.title = "Revenir au sommaire de FIDAL Test";
+  b.style.cssText = "position:fixed;left:12px;bottom:12px;z-index:2147483000;background:#072A1A;color:#fff;border:1px solid #E3CC7A;border-radius:999px;padding:8px 14px;font:600 14px/1.2 system-ui,sans-serif;cursor:pointer;box-shadow:0 6px 18px rgba(0,0,0,.35)";
+  b.onclick = function(){ try{ if(op) op.focus(); }catch(e){} window.close(); setTimeout(function(){ location.href = "https://fidal-apps.vercel.app/?test"; }, 400); };
+  var poser = function(){ document.body.appendChild(b); };
+  if(document.body) poser(); else document.addEventListener("DOMContentLoaded", poser);
+}catch(e){}})();</script>
+
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">

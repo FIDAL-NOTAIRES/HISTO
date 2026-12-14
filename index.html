@@ -2441,12 +2441,25 @@ const POLICES_SEGOE = { normal: ["segoeui.ttf", "1LH1LWfmhXAkU4Td1wLH0UPPhlEHgWt
   italics: ["segoeuii.ttf", "1dz5wBoPfuCBnZyE2X44GRIDrFfLRXuwQ"], bolditalics: ["segoeuiz.ttf", "17G22GZm333c5KJj8VdYvgLy5LIILWsuZ"] };
 const ROBOTO_PAR_DEFAUT = { normal: "Roboto-Regular.ttf", bold: "Roboto-Medium.ttf", italics: "Roboto-Italic.ttf", bolditalics: "Roboto-MediumItalic.ttf" };
 let segoePdfPret = null;
+/* 14/12/2026 (JFD : « il me dit que la police Segoe UI est manquante ») — une fois lus, les quatre fichiers
+   de la police sont GARDÉS SUR LE POSTE (mémoire locale de HISTO) : les PDF suivants ne dépendent plus
+   d'aucune connexion. Sans copie locale, lecture par le serveur (connexion CARNET du lanceur) ou, à défaut,
+   par la connexion Google du matin. */
+const CLE_POLICE_LOCALE = "police:segoe-v1";
 async function segoePdf(pdfMake) {
   if (pdfMake.fonts?.SegoeUI) return true;
   if (!segoePdfPret) segoePdfPret = (async () => {
-    const parServeur = !!jetonCarnet() && !serveurIndisponible;   // 12/12/2026
-    const j = parServeur ? null : await FidalAcces.jeton(); if (!parServeur && !j) throw new Error("pas de jeton Drive");
     const def = {};
+    const poser = fichiers => {
+      for (const [style, [nom]] of Object.entries(POLICES_SEGOE)) { pdfMake.vfs[nom] = fichiers[style]; def[style] = nom; }
+      pdfMake.fonts = { Roboto: ROBOTO_PAR_DEFAUT, ...(pdfMake.fonts || {}), SegoeUI: def };   // Roboto reste disponible en repli
+    };
+    const locale = await MemoireLocale.lire(CLE_POLICE_LOCALE);
+    if (locale && Object.keys(POLICES_SEGOE).every(k => typeof locale[k] === "string" && locale[k].length > 1000)) { poser(locale); return; }
+    const parServeur = !!jetonCarnet() && !serveurIndisponible;   // 12/12/2026
+    let j = null; if (!parServeur) { try { j = await jeton(); } catch (e) {} }   // jeton Google du matin, s'il est encore valable
+    if (!parServeur && !j) throw new Error("pas de connexion");
+    const fichiers = {};
     await Promise.all(Object.entries(POLICES_SEGOE).map(async ([style, [nom, id]]) => {
       const rep = parServeur ? await lireParServeur({ police: style })
         : await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: "Bearer " + j } });
@@ -2454,9 +2467,10 @@ async function segoePdf(pdfMake) {
       if (!rep.ok) throw new Error(nom + " : " + rep.status);
       const octets = new Uint8Array(await rep.arrayBuffer()); let bin = "";
       for (let i = 0; i < octets.length; i += 0x8000) bin += String.fromCharCode.apply(null, octets.subarray(i, i + 0x8000));
-      pdfMake.vfs[nom] = btoa(bin); def[style] = nom;
+      fichiers[style] = btoa(bin);
     }));
-    pdfMake.fonts = { Roboto: ROBOTO_PAR_DEFAUT, ...(pdfMake.fonts || {}), SegoeUI: def };   // Roboto reste disponible en repli
+    poser(fichiers);
+    MemoireLocale.ecrire(CLE_POLICE_LOCALE, fichiers);           // gardée pour les PDF suivants, même sans connexion
   })();
   try { await segoePdfPret; return true; } catch (e) { console.warn("Segoe UI indisponible pour le PDF :", e); segoePdfPret = null; return false; }
 }
@@ -2586,7 +2600,11 @@ async function genererPdfClient() {
   };
   const nomBase = (client || [...groupes.values()][0]?.nom || "parcelles").replace(/[\\/:*?"<>|]/g, " ").trim();
   pdfMake.createPdf(def).download(`Origine cadastrale — ${nomBase} — client — ${new Date().toISOString().slice(0, 10)}.pdf`);
-  etatPaint(segoe ? "PDF client produit." : "PDF client produit, mais la police Segoe UI n'a pas pu être lue sur le Drive : composé en Roboto.");
+  if (segoe) etatPaint("PDF client produit.");
+  else {
+    etatPaint("PDF client produit en police de secours (Roboto) : la police Segoe UI n'a pas pu être lue.");
+    montrerErreur("Police Segoe UI non lue : le PDF a été composé en police de secours. Ouvrez HISTO depuis le lanceur FIDAL Apps (ou refaites la connexion du matin), puis relancez le PDF client. Une fois lue, la police est gardée sur ce poste.");
+  }
 }
 
 /* ============================================================

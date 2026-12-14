@@ -215,6 +215,25 @@ tr.damier td span{display:block;font-family:Georgia,serif;font-size:.8rem;color:
 #paint-consigne{background:#FFF3C4;border-left:4px solid var(--orange);padding:10px 14px;border-radius:3px;margin-bottom:10px;font-size:.92rem}
 .miniplan{max-width:100%;max-height:260px;border:1px solid var(--trait);border-radius:4px;margin:6px 0 10px;display:block}
 #attente{display:none;margin-top:22px;color:var(--nuit)}
+/* 14/12/2026 — JFD : « on ne voit pas assez que ça travaille pendant le temps d'instruction ». Carte d'attente animée :
+   une parcelle mère qui se divise en boucle, l'étape en cours, la barre des parcelles traitées et le temps écoulé. */
+#attente.carte-att{background:var(--papier);border:1px solid var(--trait);border-left:5px solid var(--canard);border-radius:8px;padding:18px 20px;box-shadow:0 6px 18px -10px rgba(15,34,56,.35)}
+#attente .att-haut{display:flex;align-items:center;gap:18px}
+#attente svg{flex:0 0 auto;width:96px;height:72px}
+#attente .att-titre{font-weight:700;font-size:1.05rem;margin:0 0 2px}
+#attente .att-etape{font-size:.92rem;color:#3E5266;min-height:1.4em;transition:opacity .25s}
+#attente .att-barre{height:8px;border-radius:4px;background:#E3E9EE;overflow:hidden;margin:14px 0 6px;position:relative}
+#attente .att-barre b{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--canard),var(--cyan));border-radius:4px;transition:width .35s ease}
+#attente .att-barre.vague b{width:35%!important;position:absolute;animation:attVague 1.3s ease-in-out infinite}
+#attente .att-bas{display:flex;justify-content:space-between;font-size:.82rem;color:#5B6B7B}
+@keyframes attVague{from{left:-35%}to{left:100%}}
+@keyframes attMere{0%,15%{opacity:1}35%,85%{opacity:.18}100%{opacity:1}}
+@keyframes attFille{0%,25%{opacity:0;transform:translateX(0)}45%,80%{opacity:1;transform:translateX(var(--dx))}100%{opacity:0;transform:translateX(var(--dx))}}
+@keyframes attTrait{0%,22%{stroke-dashoffset:40}42%,82%{stroke-dashoffset:0}100%{stroke-dashoffset:40}}
+#attente .m{animation:attMere 2.6s ease-in-out infinite}
+#attente .f{animation:attFille 2.6s ease-in-out infinite}
+#attente .t{stroke-dasharray:40;animation:attTrait 2.6s ease-in-out infinite}
+@media (prefers-reduced-motion:reduce){#attente .m,#attente .f,#attente .t,#attente .att-barre.vague b{animation:none}}
 /* ---- liste d'ensemble et écran de détail (12/10/2026) ---- */
 #reserve-fiches{position:absolute;left:-20000px;top:0;width:940px;visibility:hidden}
 body.detail-ouvert main{max-width:1320px}
@@ -360,7 +379,19 @@ body.detail-ouvert main{max-width:1320px}
     </div>
   </section>
 
-  <div id="attente">Interrogation de la base…</div>
+  <div id="attente" class="carte-att" role="status" aria-live="polite">
+    <div class="att-haut">
+      <svg viewBox="0 0 96 72" aria-hidden="true">
+        <rect class="m" x="6" y="18" width="30" height="36" rx="3" fill="#FFE764" stroke="#0F2238" stroke-width="1.5"/>
+        <path class="t" d="M36 36 H52 M52 22 V50 M52 22 H60 M52 50 H60" fill="none" stroke="#33838B" stroke-width="2"/>
+        <rect class="f" style="--dx:4px" x="58" y="10" width="30" height="22" rx="3" fill="#6DD5DC" stroke="#0F2238" stroke-width="1.5"/>
+        <rect class="f" style="--dx:4px;animation-delay:.25s" x="58" y="40" width="30" height="22" rx="3" fill="#6DD5DC" stroke="#0F2238" stroke-width="1.5"/>
+      </svg>
+      <div><p class="att-titre" id="att-titre">Filiation en cours…</p><div class="att-etape" id="att-etape">Lecture des documents de filiation de la DGFiP…</div></div>
+    </div>
+    <div class="att-barre vague" id="att-barre"><b></b></div>
+    <div class="att-bas"><span id="att-compte">0 parcelle traitée</span><span id="att-temps">0 s</span></div>
+  </div>
   <div id="erreur" class="erreur" style="display:none"></div>
 
   <!-- ======== Résultats ======== -->
@@ -963,16 +994,40 @@ document.getElementById("btn-lancer").addEventListener("click", async () => {
   const refs = etat.refs.filter(r => r.retenue).map(({ dep, com, prefixe, section, numero }) => ({ dep, com, prefixe, section, numero }));
   const attente = document.getElementById("attente");
   attente.style.display = "block"; cacherErreur();
+  const suivi = attenteDemarrer(refs);
   try {
-    const resultats = await Promise.all(refs.map(r => filiation(r)));   // en parallèle ; l'ordre du lot est conservé
+    const resultats = await Promise.all(refs.map(r => filiation(r).then(x => { suivi.fait(); return x; })));   // en parallèle ; l'ordre du lot est conservé
     const j = { genere_le: new Date().toISOString(), nb_references: resultats.length, resultats };
     etat.resultats = j;
     retenirCommuneDuLot();
     replierSaisie(refs.length);
     afficherResultats(j);
   } catch (e) { deplierSaisie(); montrerErreur("Impossible d'établir la filiation : " + e.message); }
-  finally { attente.style.display = "none"; }
+  finally { suivi.arreter(); attente.style.display = "none"; }
 });
+/* 14/12/2026 — carte d'attente : étape en cours (qui tourne toutes les 2,5 s), barre des parcelles traitées, temps écoulé. */
+function attenteDemarrer(refs) {
+  const n = refs.length, t0 = Date.now(); let faits = 0, k = 0;
+  const premiere = etat.refs.find(x => x.retenue), commune = premiere?.communeNom || "la commune";
+  const etapes = [premiere?.communeNom ? `Lecture des documents de filiation de la DGFiP (${commune})…` : "Lecture des documents de filiation de la DGFiP…", "Recherche des parcelles mères…",
+    "Remontée de la filiation sur trente ans et plus…", "Contrôle au plan cadastral actuel…", "Rapprochement des divisions et des réunions…"];
+  const $ = id => document.getElementById(id), barre = $("att-barre");
+  $("att-titre").textContent = n > 1 ? `Filiation de ${n} parcelles en cours…` : "Filiation en cours…";
+  $("att-compte").textContent = `0 / ${n} parcelle${n > 1 ? "s" : ""} traitée${n > 1 ? "s" : ""}`;
+  barre.classList.add("vague"); barre.firstElementChild.style.width = "0";
+  $("att-etape").textContent = etapes[0];
+  try { $("attente").scrollIntoView({ behavior: "smooth", block: "center" }); } catch (e) {}
+  const minuteur = setInterval(() => {
+    $("att-temps").textContent = Math.round((Date.now() - t0) / 1000) + " s";
+    if ((Date.now() - t0) % 2500 < 500) { k = (k + 1) % etapes.length; $("att-etape").textContent = etapes[k]; }
+  }, 500);
+  return {
+    fait() { faits++; barre.classList.remove("vague");
+      barre.firstElementChild.style.width = Math.round(faits / n * 100) + "%";
+      $("att-compte").textContent = `${faits} / ${n} parcelle${n > 1 ? "s" : ""} traitée${n > 1 ? "s" : ""}`; },
+    arreter() { clearInterval(minuteur); }
+  };
+}
 
 /* ---------- CONTRÔLE D'EXISTENCE D'UNE RÉFÉRENCE (05/10/2026) ----------
    JFD : distinguer « parcelle trouvée, analysée, rien dans le DFI » de « parcelle
